@@ -44,6 +44,9 @@ const router = useRouter()
 const message = useMessage()
 const creating = ref(false)
 const copying = ref(false)
+const shuffleGroup = ref<HTMLElement | null>(null)
+const shuffleMenuOpen = ref(false)
+const shuffleMenuPos = ref({ top: 0, left: 0, width: 0 })
 const copy = useReadingCopy()
 const tab = ref('body')
 const outlineOpen = ref(false)
@@ -220,6 +223,44 @@ function selfTestItems() {
     })
 }
 
+function questionTypeKey(node: QuestionNode | undefined): string {
+    const content = node?.content
+    if (!content) return 'UNKNOWN'
+    if (content.kind === 'COMPOSITE') return 'COMPOSITE'
+    return content.data.type
+}
+
+function shuffleGroupedBy<T>(items: T[], typeOf: (item: T) => string): T[] {
+    const groups = new Map<string, T[]>()
+    for (const item of items) {
+        const key = typeOf(item)
+        const group = groups.get(key)
+        if (group) group.push(item)
+        else groups.set(key, [item])
+    }
+    const shuffled: T[] = []
+    for (const group of groups.values()) {
+        for (let i = group.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1))
+            const a = group[i]
+            const b = group[j]
+            if (a === undefined || b === undefined) continue
+            group[i] = b
+            group[j] = a
+        }
+        shuffled.push(...group)
+    }
+    return shuffled
+}
+
+function rewriteQuestionSlots(body: string, order: string[]): string {
+    let slot = 0
+    return body.replace(/::question\{item="[^"]+"\}/g, (matched) => {
+        const id = order[slot++]
+        return id ? `::question{item="${id}"}` : matched
+    })
+}
+
 const canCreateSelfTest = computed(() => items.value.some(({ item }) => item.question_revision_id))
 
 let fullQuestionRequest: AbortController | undefined
@@ -235,7 +276,7 @@ async function loadAllQuestions(signal: AbortSignal) {
     await loadQuestionContents(ids, cache, signal)
 }
 
-async function startSelfTest() {
+async function startSelfTest(shuffleByType = false) {
     const current = revision.value
     if (!current || creating.value || copying.value || !canCreateSelfTest.value) return
     if (!userId.value) {
@@ -248,13 +289,13 @@ async function startSelfTest() {
     try {
         await loadAllQuestions(request.signal)
         if (request.signal.aborted || current !== revision.value) return
-        const testItems = selfTestItems()
+        let testItems = selfTestItems()
         if (!testItems.length) {
             message.info('没有可用于自测的题目。')
             return
         }
         const ids = new Set(testItems.map((item) => item.id))
-        const body = blocks.value
+        let body = blocks.value
             .map((block) =>
                 'markdown' in block
                     ? block.markdown
@@ -263,6 +304,16 @@ async function startSelfTest() {
                       : '',
             )
             .join('')
+        if (shuffleByType) {
+            const shuffled = shuffleGroupedBy(testItems, (item) =>
+                questionTypeKey(questionNode(item.question_revision_id)),
+            )
+            testItems = shuffled.map((item, index) => ({ ...item, number: String(index + 1) }))
+            body = rewriteQuestionSlots(
+                body,
+                testItems.map((item) => item.id),
+            )
+        }
         const test = await createSelfTest({
             name: current.name,
             course_id: current.course_id,
@@ -278,6 +329,19 @@ async function startSelfTest() {
         fullQuestionRequest = undefined
         creating.value = false
     }
+}
+
+function toggleShuffleMenu() {
+    const rect = shuffleGroup.value?.getBoundingClientRect()
+    if (rect) {
+        shuffleMenuPos.value = { top: rect.bottom + 6, left: rect.left, width: rect.width }
+    }
+    shuffleMenuOpen.value = !shuffleMenuOpen.value
+}
+
+async function startShuffledSelfTest() {
+    shuffleMenuOpen.value = false
+    await startSelfTest(true)
 }
 
 async function copyPaper() {
@@ -456,14 +520,74 @@ watch(
                     :disabled="creating"
                     @click="copyPaper"
                 />
-                <n-button
-                    v-if="canCreateSelfTest"
-                    type="primary"
-                    :loading="creating"
-                    :disabled="copying"
-                    @click="startSelfTest"
-                    >{{ isAssignment ? '用此作业创建自测' : '用此卷创建自测' }}</n-button
-                >
+                <div v-if="canCreateSelfTest" ref="shuffleGroup" class="shuffle-group">
+                    <n-button
+                        type="primary"
+                        :loading="creating"
+                        :disabled="copying"
+                        @click="startSelfTest()"
+                        >{{ isAssignment ? '用此作业创建自测' : '用此卷创建自测' }}</n-button
+                    >
+                    <n-button
+                        type="primary"
+                        class="shuffle-btn"
+                        aria-label="按题型随机出题"
+                        aria-haspopup="menu"
+                        :aria-expanded="shuffleMenuOpen"
+                        :disabled="copying"
+                        @click="toggleShuffleMenu"
+                        ><svg
+                            class="shuffle-icon"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            width="18"
+                            height="18"
+                        >
+                            <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+                            <circle
+                                cx="8.5"
+                                cy="8.5"
+                                r="1.3"
+                                fill="currentColor"
+                                stroke="none"
+                            ></circle>
+                            <circle
+                                cx="15.5"
+                                cy="15.5"
+                                r="1.3"
+                                fill="currentColor"
+                                stroke="none"
+                            ></circle>
+                            <circle
+                                cx="12"
+                                cy="12"
+                                r="1.3"
+                                fill="currentColor"
+                                stroke="none"
+                            ></circle></svg
+                    ></n-button>
+                </div>
+                <div v-if="shuffleMenuOpen" class="shuffle-menu">
+                    <div class="shuffle-menu-backdrop" @click="shuffleMenuOpen = false"></div>
+                    <div
+                        class="shuffle-menu-list"
+                        :style="{
+                            top: shuffleMenuPos.top + 'px',
+                            left: shuffleMenuPos.left + 'px',
+                            minWidth: Math.max(170, shuffleMenuPos.width) + 'px',
+                        }"
+                    >
+                        <button
+                            type="button"
+                            class="shuffle-menu-item"
+                            @click="startShuffledSelfTest"
+                        >
+                            用该卷依据类型随机
+                        </button>
+                    </div>
+                </div>
             </template>
             <div id="paper-body-start" class="paper-body">
                 <app-pagination
@@ -622,6 +746,96 @@ watch(
     }
     .outline-toggle {
         display: inline-flex;
+    }
+}
+
+.shuffle-group {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0;
+    vertical-align: middle;
+}
+.shuffle-group > .n-button:first-child {
+    border-top-right-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+}
+.shuffle-btn {
+    border-radius: 0 !important;
+    margin-left: -1px;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding-inline: 11px;
+}
+.shuffle-btn::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: rgba(255, 255, 255, 0.85);
+    pointer-events: none;
+}
+.shuffle-icon {
+    display: block;
+}
+.shuffle-menu {
+    position: fixed;
+    z-index: 2000;
+}
+.shuffle-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    background: transparent;
+}
+.shuffle-menu-list {
+    background: #fff;
+    color: #333;
+    border-radius: 8px;
+    box-shadow:
+        0 6px 24px rgba(0, 0, 0, 0.14),
+        0 2px 8px rgba(0, 0, 0, 0.1);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    animation: shuffle-menu-in 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.shuffle-menu-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    line-height: 1.4;
+    cursor: pointer;
+    color: inherit;
+    white-space: nowrap;
+    transition: background-color 150ms;
+}
+.shuffle-menu-item:hover {
+    background: rgba(46, 160, 67, 0.12);
+}
+.shuffle-menu-item:active {
+    background: rgba(46, 160, 67, 0.2);
+}
+.shuffle-menu-item:focus-visible {
+    outline: 2px solid #36ad6a;
+    outline-offset: 1px;
+}
+@keyframes shuffle-menu-in {
+    from {
+        opacity: 0;
+        transform: scale(0.9) translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
     }
 }
 </style>
