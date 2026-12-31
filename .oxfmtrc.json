@@ -1,0 +1,13 @@
+{
+    "$schema": "./node_modules/oxfmt/configuration_schema.json",
+    "tabWidth": 4,
+    "semi": false,
+    "singleQuote": true,
+    "htmlWhitespaceSensitivity": "strict",
+    "sortImports": {
+        "internalPattern": ["~/", "@/", "#", "exam-commons-"],
+        "sortSideEffects": false
+    },
+    "sortPackageJson": false,
+    "ignorePatterns": ["**/*.md", "**/*.toml", "/supabase/", "packages/api-client/src/schema.d.ts"]
+}

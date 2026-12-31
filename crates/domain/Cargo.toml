@@ -1,0 +1,12 @@
+[package]
+name = "exam-commons-domain"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulldown-cmark = "0.13"
+rust_decimal = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+utoipa = { version = "5", features = ["uuid", "decimal"] }
+uuid = { version = "1", features = ["serde", "v4"] }

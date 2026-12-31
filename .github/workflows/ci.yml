@@ -1,0 +1,72 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+    contents: read
+
+jobs:
+    web:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+            - uses: pnpm/action-setup@v5
+            - uses: actions/setup-node@v6
+              with:
+                  node-version: 24
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm lint
+            - run: pnpm fmt:check
+            - run: pnpm build
+
+    rust:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+            - run: rustup component add rustfmt clippy
+            - run: cargo fmt --all -- --check
+            - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+            - run: cargo build --workspace --locked
+            - run: cargo run -p exam-commons-server --locked -- --check-mcp-schemas
+
+    deploy:
+        name: Deploy production
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        needs: [web, rust]
+        runs-on: ubuntu-latest
+        concurrency:
+            group: production
+            cancel-in-progress: false
+        env:
+            VERCEL_PROJECT_NAME: ${{ vars.VERCEL_PROJECT_NAME }}
+            VERCEL_SCOPE: ${{ vars.VERCEL_SCOPE }}
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v6
+              with:
+                  node-version: 24
+            - run: npm install --global vercel@69.2.0
+            - name: Verify Vercel project
+              env:
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+              run: |
+                  : "${VERCEL_PROJECT_NAME:?Set the VERCEL_PROJECT_NAME repository variable}"
+                  : "${VERCEL_SCOPE:?Set the VERCEL_SCOPE repository variable}"
+                  : "${VERCEL_TOKEN:?Set the VERCEL_TOKEN repository secret}"
+                  vercel project inspect "$VERCEL_PROJECT_NAME" --scope "$VERCEL_SCOPE"
+            - name: Reject superseded deployments
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  current_main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+                  if [[ "$GITHUB_SHA" != "$current_main" ]]; then
+                    echo "::error::This run no longer targets the tip of main. Deploy the latest commit instead."
+                    exit 1
+                  fi
+            - name: Deploy to Vercel
+              env:
+                  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+              run: vercel deploy --prod --logs --yes --project "$VERCEL_PROJECT_NAME" --scope "$VERCEL_SCOPE"

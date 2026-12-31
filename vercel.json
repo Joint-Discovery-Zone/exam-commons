@@ -1,0 +1,19 @@
+{
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "framework": "vite",
+    "buildCommand": "pnpm --filter exam-commons-web build",
+    "outputDirectory": "apps/web/dist",
+    "git": {
+        "deploymentEnabled": false
+    },
+    "rewrites": [
+        {
+            "source": "/api/daily-picture",
+            "destination": "https://tide-api.moreless.io/v1/dailypics"
+        },
+        { "source": "/mcp", "destination": "/api/router" },
+        { "source": "/.well-known/oauth-protected-resource/mcp", "destination": "/api/router" },
+        { "source": "/api/v1/:path*", "destination": "/api/router" },
+        { "source": "/((?!api(?:/|$)|assets(?:/|$)).*)", "destination": "/index.html" }
+    ]
+}
